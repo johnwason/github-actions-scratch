@@ -1,0 +1,62 @@
+name: CI
+'on':
+  push: null
+  workflow_dispatch: null
+env:
+  VCPKG_PKGS: boost-algorithm boost-array boost-asio boost-assign boost-atomic boost-bind boost-config boost-container boost-date-time
+    boost-smart-ptr boost-filesystem boost-foreach boost-format boost-function boost-interprocess boost-intrusive boost-lexical-cast
+    boost-locale boost-random boost-range boost-regex boost-scope-exit boost-signals2 boost-thread boost-tuple boost-unordered
+    boost-utility boost-uuid boost-program-options gtest openssl
+  ACTIONS_ALLOW_USE_UNSECURE_NODE_VERSION: true
+jobs:
+  codecov:
+    runs-on: ubuntu-22.04
+    steps:
+    - uses: actions/checkout@v7
+    - name: apt update
+      run: sudo apt update
+    - name: apt
+      run: 'sudo apt-get install zlib1g zlib1g-dev libssl-dev libusb-1.0-0 libusb-1.0-0-dev libdbus-1-3 libdbus-1-dev libbluetooth3
+        libbluetooth-dev git cmake g++ make libboost-all-dev curl libgtest-dev gcovr swig python3-dev python3-numpy python3-setuptools
+        python3-wheel python3-pytest -qq
+
+        '
+    - name: mkdir build
+      run: mkdir -p build
+    - name: configure
+      working-directory: build
+      run: 'cmake -G "Unix Makefiles" -DBUILD_GEN=ON -DBUILD_TESTING=ON -DBUILD_PYTHON3=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS="--coverage"
+        -DCMAKE_SHARED_LINKER_FLAGS="--coverage" -DCMAKE_EXE_LINKER_FLAGS="--coverage" -DCMAKE_CXX_FLAGS_RELEASE="-g" -DCMAKE_C_FLAGS_RELEASE="-g"
+        -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON ..
+
+        '
+    - name: build
+      working-directory: build
+      run: 'cmake --build . --config Release -- -j 4
+
+        '
+    - name: ctest
+      working-directory: build
+      run: 'ctest -C Release --output-on-failure
+
+        '
+    - name: repeat test_events
+      if: always()
+      continue-on-error: true
+      run: 'cd test/out/scripts && f=0; for i in $(seq 1 40); do ./test_python3_pytest -q -p no:cacheprovider -k ''test_events''
+        > /tmp/ev_$i.txt 2>&1 || { f=$((f+1)); grep -E ''^E  |passed|failed'' /tmp/ev_$i.txt | tail -3; }; done; echo "test_events
+        failures: $f/40"; [ $f -eq 0 ]'
+      working-directory: build
+    - name: gcovr
+      run: 'mkdir -p build/codecov
+
+        gcovr -r . --config=test/codecov/gcovr/gcovr.cfg --html-details -o build/codecov/codecov.html build
+
+        gcovr -r . --config=test/codecov/gcovr/gcovr.cfg -s build
+
+        '
+    - name: upload codecov
+      uses: actions/upload-artifact@v7
+      with:
+        name: codecov
+        path: build/codecov

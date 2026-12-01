@@ -1,0 +1,60 @@
+name: CI
+'on':
+  push: null
+  workflow_dispatch: null
+env:
+  VCPKG_PKGS: boost-algorithm boost-array boost-asio boost-assign boost-atomic boost-bind boost-config boost-container boost-date-time
+    boost-smart-ptr boost-filesystem boost-foreach boost-format boost-function boost-interprocess boost-intrusive boost-lexical-cast
+    boost-locale boost-random boost-range boost-regex boost-scope-exit boost-signals2 boost-thread boost-tuple boost-unordered
+    boost-utility boost-uuid boost-program-options gtest openssl
+  ACTIONS_ALLOW_USE_UNSECURE_NODE_VERSION: true
+jobs:
+  build-fedora:
+    runs-on: ubuntu-latest
+    container: ${{ matrix.config.container }}
+    strategy:
+      fail-fast: false
+      matrix:
+        config:
+        - container: fedora:latest
+        - container: fedora:rawhide
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        path: robotraconteur
+    - name: install-pkgs
+      run: yum install -y boost-devel cmake ninja-build gcc gcc-c++ make openssl-devel dbus-devel libusb1-devel bluez-libs-devel
+        gtest-devel python3-devel python3-pip python3-numpy python3-pytest zlib-devel swig redhat-rpm-config
+    - name: config
+      run: 'eval $(rpm --eval ''%{set_build_flags}'')
+
+        cmake -GNinja -S robotraconteur -B build -DBUILD_TESTING=ON -DBUILD_GEN=ON \
+
+        -DBUILD_PYTHON3=ON -DCMAKE_BUILD_TYPE=Release \
+
+        -DPYTHON3_EXECUTABLE=/usr/bin/python3
+
+        '
+    - name: build
+      run: cmake --build build --config Release --parallel 2
+    - name: test
+      run: ctest --test-dir build -C Release -E "robotraconteur_test_discovery_loopback|RobotRaconteurService.DiscoveryLoopback"
+        --output-on-failure
+  build-archlinux:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        path: robotraconteur
+    - name: install-pkgs
+      run: pacman -Syu --noconfirm boost cmake ninja gcc  make openssl dbus boost-libs libusb bluez-libs gtest python python-pip
+        python-numpy python-pytest zlib swig
+    - name: config
+      run: cmake -GNinja -S robotraconteur -B build -DBUILD_TESTING=ON -DBUILD_GEN=ON -DBUILD_PYTHON3=ON -DCMAKE_BUILD_TYPE=Release
+        -DPYTHON3_EXECUTABLE=/usr/bin/python3
+    - name: build
+      run: cmake --build build --config Release
+    - name: test
+      run: ctest --test-dir build -C Release -E "robotraconteur_test_discovery_loopback|RobotRaconteurService.DiscoveryLoopback"
+        --output-on-failure

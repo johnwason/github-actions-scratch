@@ -1,0 +1,18 @@
+name: CI
+'on':
+  push: null
+  workflow_dispatch: null
+env:
+  VCPKG_PKGS: boost-algorithm boost-array boost-asio boost-assign boost-atomic boost-bind boost-config boost-container boost-date-time
+    boost-smart-ptr boost-filesystem boost-foreach boost-format boost-function boost-interprocess boost-intrusive boost-lexical-cast
+    boost-locale boost-random boost-range boost-regex boost-scope-exit boost-signals2 boost-thread boost-tuple boost-unordered
+    boost-utility boost-uuid boost-program-options gtest openssl
+  ACTIONS_ALLOW_USE_UNSECURE_NODE_VERSION: true
+jobs:
+  build-gentoo:
+    runs-on: ubuntu-latest
+    container: gentoo/stage3:latest
+    steps:
+    - uses: actions/checkout@v7
+    - name: Run Portage QA Scanner
+      run: tools/build_files/guru/run-gentoo-qa.sh

@@ -4,7 +4,7 @@ project(RobotRaconteurOctave CXX)
 # Native GNU Octave (.oct) binding for Robot Raconteur.
 # RobotRaconteurCore is built separately (scripts/build_rr.sh) from the upstream source tree.
 
-set(CMAKE_CXX_STANDARD 14)
+set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 set(RR_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../robotraconteur" CACHE PATH "Robot Raconteur source tree")

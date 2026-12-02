@@ -49,11 +49,12 @@ jobs:
         RR_BUILD_DIR: ${{ github.workspace }}/rr-build
         RR_OCT_OUT: ${{ github.workspace }}/oct-build/out/Octave
       run: scripts/run_tests_native.sh
+    - name: package
+      run: robotraconteur_octave/scripts/make_deb.sh oct-build/out/Octave dist
     - uses: actions/upload-artifact@v4
-      if: always()
       with:
-        name: robotraconteur-octave-linux-x64
-        path: oct-build/out/Octave
+        name: package-ubuntu-24.04-amd64
+        path: dist/*
 
   macos:
     runs-on: macos-15
@@ -71,14 +72,21 @@ jobs:
     - name: build robotraconteur
       run: |
         cmake -G Ninja ${{ env.RR_CMAKE_ARGS }} -DOPENSSL_ROOT_DIR=$(brew --prefix openssl) \
-          -S robotraconteur -B rr-build
+          -DBoost_USE_STATIC_LIBS=ON -DOPENSSL_USE_STATIC_LIBS=ON -S robotraconteur -B rr-build
         cmake --build rr-build -j 2 --target ${{ env.RR_TARGETS }}
     - name: build octave binding
       run: |
         cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPENSSL_ROOT_DIR=$(brew --prefix openssl) \
-          -DRR_SOURCE_DIR=$GITHUB_WORKSPACE/robotraconteur -DRR_BUILD_DIR=$GITHUB_WORKSPACE/rr-build \
+          -DBoost_USE_STATIC_LIBS=ON -DOPENSSL_USE_STATIC_LIBS=ON -DRR_SOURCE_DIR=$GITHUB_WORKSPACE/robotraconteur -DRR_BUILD_DIR=$GITHUB_WORKSPACE/rr-build \
           -S robotraconteur_octave -B oct-build
         cmake --build oct-build -j 2
+    - name: check linkage
+      # Only Octave and system libraries may be linked dynamically
+      run: |
+        otool -L oct-build/out/Octave/RobotRaconteurOct.oct
+        if otool -L oct-build/out/Octave/RobotRaconteurOct.oct | tail -n +2 | grep -v -E "liboctave|liboctinterp|/usr/lib/|/System/"; then
+          echo "unexpected dynamic dependency"; exit 1
+        fi
     - name: test
       working-directory: robotraconteur_octave
       env:
@@ -86,11 +94,12 @@ jobs:
         RR_BUILD_DIR: ${{ github.workspace }}/rr-build
         RR_OCT_OUT: ${{ github.workspace }}/oct-build/out/Octave
       run: scripts/run_tests_native.sh
+    - name: package
+      run: robotraconteur_octave/scripts/make_pkg.sh oct-build/out/Octave dist macos-arm64
     - uses: actions/upload-artifact@v4
-      if: always()
       with:
-        name: robotraconteur-octave-macos-arm64
-        path: oct-build/out/Octave
+        name: package-macos-arm64
+        path: dist/*
 
   windows:
     # MSYS2 UCRT64: Octave, the binding and Robot Raconteur must use the same MinGW-w64 GCC
@@ -135,8 +144,76 @@ jobs:
         export RR_BUILD_DIR=$(cd ../rr-build && pwd)
         export RR_OCT_OUT=$(cd ../oct-build/out/Octave && pwd)
         scripts/run_tests_native.sh
+    - name: check linkage
+      # Only Octave, the MinGW runtime shipped with Octave, and Windows DLLs may be imported
+      run: |
+        objdump -p oct-build/out/Octave/RobotRaconteurOct.oct | grep "DLL Name"
+        if objdump -p oct-build/out/Octave/RobotRaconteurOct.oct | grep "DLL Name" | grep -i -E "boost|ssl|crypto-"; then
+          echo "unexpected dynamic dependency"; exit 1
+        fi
+    - name: package
+      run: robotraconteur_octave/scripts/make_pkg.sh oct-build/out/Octave dist windows-ucrt64
     - uses: actions/upload-artifact@v4
-      if: always()
       with:
-        name: robotraconteur-octave-windows-ucrt64
-        path: oct-build/out/Octave
+        name: package-windows-ucrt64
+        path: dist/*
+
+  # Install each package on a clean runner that has only Octave, then run an Octave
+  # service/client smoke test against the installed package.
+  install-ubuntu:
+    needs: linux
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/download-artifact@v4
+      with:
+        name: package-ubuntu-24.04-amd64
+        path: dist
+    - name: apt install
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends ./dist/*.deb
+    - name: smoke test
+      run: test/smoke_installed.sh
+
+  install-macos:
+    needs: macos
+    runs-on: macos-15
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/download-artifact@v4
+      with:
+        name: package-macos-arm64
+        path: dist
+    - name: brew
+      run: brew install octave
+    - name: pkg install
+      run: octave-cli --norc --eval "pkg install $(ls dist/*.tar.gz); pkg list"
+    - name: smoke test
+      env:
+        OCT_PRE: "pkg load robotraconteur;"
+      run: test/smoke_installed.sh
+
+  install-windows:
+    needs: windows
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/download-artifact@v4
+      with:
+        name: package-windows-ucrt64
+        path: dist
+    - uses: msys2/setup-msys2@v2
+      with:
+        msystem: UCRT64
+        update: true
+        install: mingw-w64-ucrt-x86_64-octave
+    - name: pkg install
+      run: octave-cli --norc --eval "pkg install $(ls dist/*.tar.gz); pkg list"
+    - name: smoke test
+      env:
+        OCT_PRE: "pkg load robotraconteur;"
+      run: test/smoke_installed.sh

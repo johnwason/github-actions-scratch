@@ -10,16 +10,16 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(RR_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../robotraconteur" CACHE PATH "Robot Raconteur source tree")
 set(RR_BUILD_DIR "${CMAKE_CURRENT_SOURCE_DIR}/build/rr-build" CACHE PATH "Robot Raconteur build tree")
 
-find_library(
-    RR_CORE_LIB
-    NAMES RobotRaconteurCore
-    PATHS "${RR_BUILD_DIR}/out/lib" "${RR_BUILD_DIR}/out_debug/lib" "${RR_BUILD_DIR}/out_reldebug/lib"
-    NO_DEFAULT_PATH REQUIRED)
-
-find_package(Boost COMPONENTS date_time filesystem system regex chrono atomic thread random program_options locale
-             REQUIRED)
-find_package(OpenSSL REQUIRED)
+# Use the RobotRaconteurCore target exported by the RR build tree. It carries the platform
+# link dependencies (Boost, OpenSSL, Windows socket libraries, macOS frameworks).
+set(Boost_USE_MULTITHREADED ON)
+find_package(Boost COMPONENTS date_time filesystem system regex chrono atomic thread random program_options REQUIRED)
+find_package(OpenSSL)
 find_package(Threads REQUIRED)
+if(NOT EXISTS "${RR_BUILD_DIR}/RobotRaconteurCoreTargets.cmake")
+    message(FATAL_ERROR "RobotRaconteurCoreTargets.cmake not found in RR_BUILD_DIR=${RR_BUILD_DIR}")
+endif()
+include("${RR_BUILD_DIR}/RobotRaconteurCoreTargets.cmake")
 
 find_program(MKOCTFILE mkoctfile REQUIRED)
 execute_process(COMMAND ${MKOCTFILE} -p OCTINCLUDEDIR OUTPUT_VARIABLE OCT_INCLUDE_DIR OUTPUT_STRIP_TRAILING_WHITESPACE)
@@ -43,26 +43,11 @@ add_library(
 
 target_include_directories(RobotRaconteurOct PRIVATE src "${RR_SOURCE_DIR}/RobotRaconteurCore/include"
                                                      "${OCT_INCLUDE_PARENT}" "${OCT_INCLUDE_DIR}")
-target_compile_definitions(RobotRaconteurOct PRIVATE ROBOTRACONTEUR_USE_OPENSSL BOOST_ALL_DYN_LINK)
-target_link_libraries(
-    RobotRaconteurOct
-    PRIVATE ${RR_CORE_LIB}
-            Boost::date_time
-            Boost::filesystem
-            Boost::system
-            Boost::regex
-            Boost::chrono
-            Boost::atomic
-            Boost::thread
-            Boost::random
-            Boost::program_options
-            Boost::locale
-            OpenSSL::SSL
-            OpenSSL::Crypto
-            Threads::Threads
-            ${CMAKE_DL_LIBS}
-            ${OCTINTERP_LIB}
-            ${OCTAVE_LIB})
+target_link_libraries(RobotRaconteurOct PRIVATE RobotRaconteurCore Threads::Threads ${CMAKE_DL_LIBS} ${OCTINTERP_LIB}
+                                                ${OCTAVE_LIB})
+if(WIN32)
+    target_compile_definitions(RobotRaconteurOct PRIVATE _WIN32_WINNT=0x0600 NOMINMAX=1)
+endif()
 set_target_properties(RobotRaconteurOct PROPERTIES PREFIX "" SUFFIX ".oct" LIBRARY_OUTPUT_DIRECTORY
                                                                            "${CMAKE_BINARY_DIR}/out/Octave")
 option(RR_OCT_ASAN "Build the Octave module with AddressSanitizer (run octave with LD_PRELOAD=libasan.so)" OFF)
@@ -71,7 +56,7 @@ if(RR_OCT_ASAN)
     target_link_options(RobotRaconteurOct PRIVATE -fsanitize=address)
 endif()
 
-if(CMAKE_COMPILER_IS_GNUCXX AND NOT RR_OCT_ASAN)
+if(CMAKE_COMPILER_IS_GNUCXX AND NOT RR_OCT_ASAN AND NOT APPLE)
     # Keep static RR/boost symbols private to the module
     target_link_options(RobotRaconteurOct PRIVATE -Wl,--exclude-libs,ALL -Wl,--no-undefined)
 endif()

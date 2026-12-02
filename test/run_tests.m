@@ -40,8 +40,10 @@ for i = 1:numel(tests)
         for m = 1:numel(modes)
           oct_out = getenv('RR_OCT_OUT');
           if isempty(oct_out), oct_out = 'build/oct-build/out/Octave'; end
-          cmd = sprintf(['octave-cli --no-gui --norc -p %s -p test ' ...
-                         '--eval "OctaveLifecycleTest(''%s'')" 2>&1'], oct_out, modes{m});
+          octave_cli = getenv('OCTAVE_CLI');
+          if isempty(octave_cli), octave_cli = 'octave-cli'; end
+          cmd = sprintf(['"%s" --no-gui --norc -p "%s" -p test ' ...
+                         '--eval "OctaveLifecycleTest(''%s'')" 2>&1'], octave_cli, oct_out, modes{m});
           [st, out] = system(cmd);
           assert(st == 0 && ~isempty(strfind(out, 'LIFECYCLE OK')), ...
                  sprintf('lifecycle %s failed (status %d): %s', modes{m}, st, out));

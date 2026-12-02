@@ -1,0 +1,142 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+env:
+  # Upstream Robot Raconteur commit the binding is built against
+  RR_REPO: robotraconteur/robotraconteur
+  RR_REF: 124b1cb802a3784e92e1807015218dfde7f5c8a7
+  RR_CMAKE_ARGS: >-
+    -DBUILD_GEN=ON -DBUILD_TESTING=ON -DBUILD_DOCUMENTATION=OFF
+    -DBUILD_PYTHON=OFF -DBUILD_PYTHON3=OFF -DBUILD_NET=OFF -DBUILD_JAVA=OFF
+    -DCMAKE_BUILD_TYPE=Release
+  RR_TARGETS: RobotRaconteurCore RobotRaconteurGen robotraconteur_test_server
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        path: robotraconteur_octave
+    - uses: actions/checkout@v4
+      with:
+        repository: ${{ env.RR_REPO }}
+        ref: ${{ env.RR_REF }}
+        path: robotraconteur
+    - name: apt
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build \
+          libboost-all-dev libssl-dev zlib1g-dev libusb-1.0-0-dev libdbus-1-dev libbluetooth-dev \
+          libgtest-dev octave octave-dev
+    - name: build robotraconteur
+      run: |
+        cmake -G Ninja ${{ env.RR_CMAKE_ARGS }} -S robotraconteur -B rr-build
+        cmake --build rr-build -j 2 --target ${{ env.RR_TARGETS }}
+    - name: build octave binding
+      run: |
+        cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DRR_SOURCE_DIR=$GITHUB_WORKSPACE/robotraconteur \
+          -DRR_BUILD_DIR=$GITHUB_WORKSPACE/rr-build -S robotraconteur_octave -B oct-build
+        cmake --build oct-build -j 2
+    - name: test
+      working-directory: robotraconteur_octave
+      env:
+        RR_SOURCE_DIR: ${{ github.workspace }}/robotraconteur
+        RR_BUILD_DIR: ${{ github.workspace }}/rr-build
+        RR_OCT_OUT: ${{ github.workspace }}/oct-build/out/Octave
+      run: scripts/run_tests_native.sh
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: robotraconteur-octave-linux-x64
+        path: oct-build/out/Octave
+
+  macos:
+    runs-on: macos-15
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        path: robotraconteur_octave
+    - uses: actions/checkout@v4
+      with:
+        repository: ${{ env.RR_REPO }}
+        ref: ${{ env.RR_REF }}
+        path: robotraconteur
+    - name: brew
+      run: brew install octave boost openssl googletest ninja coreutils
+    - name: build robotraconteur
+      run: |
+        cmake -G Ninja ${{ env.RR_CMAKE_ARGS }} -DOPENSSL_ROOT_DIR=$(brew --prefix openssl) \
+          -S robotraconteur -B rr-build
+        cmake --build rr-build -j 2 --target ${{ env.RR_TARGETS }}
+    - name: build octave binding
+      run: |
+        cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DOPENSSL_ROOT_DIR=$(brew --prefix openssl) \
+          -DRR_SOURCE_DIR=$GITHUB_WORKSPACE/robotraconteur -DRR_BUILD_DIR=$GITHUB_WORKSPACE/rr-build \
+          -S robotraconteur_octave -B oct-build
+        cmake --build oct-build -j 2
+    - name: test
+      working-directory: robotraconteur_octave
+      env:
+        RR_SOURCE_DIR: ${{ github.workspace }}/robotraconteur
+        RR_BUILD_DIR: ${{ github.workspace }}/rr-build
+        RR_OCT_OUT: ${{ github.workspace }}/oct-build/out/Octave
+      run: scripts/run_tests_native.sh
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: robotraconteur-octave-macos-arm64
+        path: oct-build/out/Octave
+
+  windows:
+    # MSYS2 UCRT64: Octave, the binding and Robot Raconteur must use the same MinGW-w64 GCC
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        path: robotraconteur_octave
+    - uses: actions/checkout@v4
+      with:
+        repository: ${{ env.RR_REPO }}
+        ref: ${{ env.RR_REF }}
+        path: robotraconteur
+    - uses: msys2/setup-msys2@v2
+      with:
+        msystem: UCRT64
+        update: true
+        install: >-
+          mingw-w64-ucrt-x86_64-gcc
+          mingw-w64-ucrt-x86_64-cmake
+          mingw-w64-ucrt-x86_64-ninja
+          mingw-w64-ucrt-x86_64-boost
+          mingw-w64-ucrt-x86_64-gtest
+          mingw-w64-ucrt-x86_64-openssl
+          mingw-w64-ucrt-x86_64-octave
+    - name: build robotraconteur
+      run: |
+        cmake -G Ninja ${{ env.RR_CMAKE_ARGS }} -S robotraconteur -B rr-build
+        cmake --build rr-build -j 2 --target ${{ env.RR_TARGETS }}
+    - name: build octave binding
+      run: |
+        cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DRR_SOURCE_DIR=$PWD/robotraconteur \
+          -DRR_BUILD_DIR=$PWD/rr-build -S robotraconteur_octave -B oct-build
+        cmake --build oct-build -j 2
+    - name: test
+      working-directory: robotraconteur_octave
+      run: |
+        export RR_SOURCE_DIR=$(cd ../robotraconteur && pwd)
+        export RR_BUILD_DIR=$(cd ../rr-build && pwd)
+        export RR_OCT_OUT=$(cd ../oct-build/out/Octave && pwd)
+        scripts/run_tests_native.sh
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: robotraconteur-octave-windows-ucrt64
+        path: oct-build/out/Octave

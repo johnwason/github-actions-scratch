@@ -1,0 +1,9 @@
+FROM docker.io/library/ubuntu:24.04
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential cmake ninja-build git ca-certificates pkg-config \
+    libboost-all-dev libssl-dev zlib1g-dev libusb-1.0-0-dev libdbus-1-dev libbluetooth-dev \
+    libgtest-dev googletest python3 \
+    octave octave-dev valgrind gdb \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /work

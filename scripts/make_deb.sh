@@ -36,7 +36,7 @@ cat > "$STAGE/pkg/DEBIAN/control" <<CONTROL
 Package: $PKG
 Version: $VERSION-1
 Architecture: $ARCH
-Maintainer: Robot Raconteur Octave <noreply@robotraconteur.com>
+Maintainer: John Wason <wason@wasontech.com>
 Depends: octave (>= $OCT_MM), octave (<< $OCT_MM.99), $SHLIBS
 Section: math
 Priority: optional

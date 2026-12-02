@@ -27,8 +27,8 @@ cat > "$P/DESCRIPTION" <<DESC
 Name: robotraconteur
 Version: $VERSION
 Date: $(date +%Y-%m-%d)
-Author: Wason Technology, LLC
-Maintainer: Wason Technology, LLC
+Author: John Wason
+Maintainer: John Wason <wason@wasontech.com>
 Title: Robot Raconteur
 Description: Native GNU Octave binding for Robot Raconteur, a communication
  framework for robotics, automation and IoT. Prebuilt for Octave $OCT_VER ($PLATFORM).

@@ -50,6 +50,38 @@ c = RobotRaconteur.ConnectService('rr+tcp://localhost:22222?service=RobotRaconte
 c.d1
 ```
 
+### Linux, macOS and Windows without podman
+
+CI (`.github/workflows/ci.yml`) builds and runs the full test suite on all three platforms. The
+`.oct` module, Robot Raconteur and Boost must be built with the same compiler and C++ runtime as
+Octave. The supported setups are:
+
+| Platform | Octave | Toolchain and dependencies |
+|---|---|---|
+| Linux (Ubuntu 24.04) | apt `octave`, `octave-dev` (8.4) | GCC; apt Boost, OpenSSL, gtest |
+| macOS (arm64) | Homebrew `octave` (11.x) | Apple clang; Homebrew `boost openssl googletest ninja` |
+| Windows | MSYS2 UCRT64 `mingw-w64-ucrt-x86_64-octave` (11.x) | MSYS2 UCRT64 GCC, boost, openssl, gtest, cmake, ninja. The official Octave installer is not supported. MSVC cannot be used. |
+
+The same steps work on every platform. On Windows, run them in the MSYS2 UCRT64 shell.
+
+```sh
+git clone https://github.com/robotraconteur/robotraconteur
+cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_GEN=ON -DBUILD_TESTING=ON \
+  -DBUILD_PYTHON3=OFF -DBUILD_NET=OFF -DBUILD_JAVA=OFF -S robotraconteur -B rr-build
+cmake --build rr-build -j 2 --target RobotRaconteurCore RobotRaconteurGen robotraconteur_test_server
+cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DRR_SOURCE_DIR=$PWD/robotraconteur \
+  -DRR_BUILD_DIR=$PWD/rr-build -S robotraconteur_octave -B oct-build
+cmake --build oct-build -j 2
+# tests (from robotraconteur_octave/)
+RR_SOURCE_DIR=$PWD/../robotraconteur RR_BUILD_DIR=$PWD/../rr-build \
+  RR_OCT_OUT=$PWD/../oct-build/out/Octave scripts/run_tests_native.sh
+```
+
+On macOS, add `-DOPENSSL_ROOT_DIR=$(brew --prefix openssl)` to both configure commands.
+`RobotRaconteurGen` and `robotraconteur_test_server` are only needed for the tests. The
+installable package is the `oct-build/out/Octave` directory, which CI uploads as an artifact
+for each platform.
+
 ## Testing
 
 ```sh
@@ -57,7 +89,7 @@ scripts/test.sh                 # whole suite
 scripts/test.sh test1 server    # selected tests
 ```
 
-`scripts/test.sh` starts the upstream C++ `robotraconteur_test_server` and an Octave service
+`scripts/test.sh` runs `scripts/run_tests_native.sh` inside the container. The script starts the upstream C++ `robotraconteur_test_server` and an Octave service
 (`test/OctaveServerTestServer.m`) inside the container, then runs `test/run_tests.m`. The suite
 contains these tests:
 

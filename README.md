@@ -82,6 +82,31 @@ On macOS, add `-DOPENSSL_ROOT_DIR=$(brew --prefix openssl)` to both configure co
 installable package is the `oct-build/out/Octave` directory, which CI uploads as an artifact
 for each platform.
 
+## Packages
+
+Each CI run builds an installable package per platform, uploaded as a workflow artifact. The
+package is only uploaded if the tests passed. A separate CI job then installs it on a clean runner
+that has nothing but Octave, and runs an Octave service/client smoke test (`test/smoke_installed.sh`).
+
+| Platform | Package | Install |
+|---|---|---|
+| Ubuntu 24.04 (Octave 8.4) | `octave-robotraconteur_<ver>-1_octave8.4_amd64.deb` | `sudo apt install ./octave-robotraconteur_*.deb` |
+| macOS arm64 (Homebrew Octave 11) | `robotraconteur-<ver>-octave11.3-macos-arm64.tar.gz` | `pkg install robotraconteur-*.tar.gz` then `pkg load robotraconteur` |
+| Windows (MSYS2 UCRT64 Octave 11) | `robotraconteur-<ver>-octave11.3-windows-ucrt64.tar.gz` | `pkg install robotraconteur-*.tar.gz` then `pkg load robotraconteur` |
+
+- **Ubuntu:** the `.deb` uses the system Boost and OpenSSL. apt resolves the dependencies,
+  which `dpkg-shlibdeps` computes. The package installs into Octave's site path
+  (`/usr/share/octave/site/m/robotraconteur`, with the `.oct` in the API-versioned site oct
+  directory), so no `pkg load` is needed.
+- **macOS and Windows:** the tarballs need no libraries besides Octave. Boost and OpenSSL are
+  linked statically on macOS. Windows uses static Boost and the Schannel TLS backend. CI checks
+  the module's linkage on both.
+- **Octave version:** a package only works with the Octave major version it was built for, which
+  is part of its file name.
+
+The packages are built by `scripts/make_deb.sh` and `scripts/make_pkg.sh`. The package version is
+in `VERSION`.
+
 ## Testing
 
 ```sh

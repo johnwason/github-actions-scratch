@@ -1,0 +1,4 @@
+github_token_conda_action.txt
+.conda-forge-upstream-ci-local/
+__pycache__/
+*.pyc

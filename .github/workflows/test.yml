@@ -1,0 +1,27 @@
+name: test-recipe-file-mode
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  conda:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-15-intel]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: johnwason/github-actions-scratch@ci/conda-forge-upstream-ci
+        with:
+          recipe: .conda/recipe.yaml
+          host-requirements: |
+            - eigen
+          build-env: |
+            SMOKE_ENV: hello
+          pre-build-script: |
+            echo "SMOKE_ENV=$SMOKE_ENV"
+          pre-build-script-win: |
+            echo SMOKE_ENV=%SMOKE_ENV%
+          rattler-build-args: --test native
+          tool-versions: |
+            rattler-build: 0.81.0

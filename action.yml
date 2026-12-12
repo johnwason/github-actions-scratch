@@ -1,0 +1,255 @@
+name: conda-smithy-action
+description: >-
+  Build a CMake, colcon or scripted project against conda-forge pinnings, using a
+  throwaway feedstock (rattler-build recipe) generated from the inputs and
+  rendered by conda-smithy. The recipe comes from the inputs, or from one
+  rattler-build recipe file in the repository (the `recipe` input).
+author: John Wason
+branding:
+  icon: package
+  color: green
+
+# Most defaults are applied by conda_smithy_action.py (INPUT_DEFAULTS) so that
+# run-local.py and CI behave identically. List inputs are YAML lists; entries
+# may be rattler-build style conditionals:
+#   - if: linux
+#     then: [-DFOO=ON]
+#     else: -DFOO=OFF
+# Recipe Jinja must be written as $[[ expr ]] (GitHub would evaluate ${{ }}).
+inputs:
+  recipe:
+    description: >-
+      Optional path to a rattler-build v1 recipe file (relative to the workspace). It is the
+      base of the generated recipe; the action fills in what it leaves out (package, source,
+      build number, build script, compilers, build tools, homepage). Files next to it are copied
+      into the feedstock (variants.yaml, patches, scripts).
+    required: false
+  name:
+    description: Package name. Required unless the recipe file sets package.name.
+    required: false
+  version:
+    description: Package version. Default 0.1.0.
+    required: false
+  build-number:
+    description: Build number. Default 0.
+    required: false
+  source-dir:
+    description: Source tree packaged as the recipe source (relative to github.workspace). Default ".".
+    required: false
+  vcs-repos:
+    description: Optional vcstool .repos file to import before building.
+    required: false
+  vcs-import-dir:
+    description: Where to import vcs-repos. Default <source-dir>/src for colcon, otherwise <source-dir>.
+    required: false
+  build-system:
+    description: cmake (default), colcon or script.
+    required: false
+  cmake-args:
+    description: YAML list of extra CMake arguments (cmake and colcon modes). $VAR / %VAR% expand.
+    required: false
+  cmake-source-subdir:
+    description: cmake mode, single project - subdirectory of the source with CMakeLists.txt. Default ".".
+    required: false
+  cmake-projects:
+    description: >-
+      cmake mode - YAML list of projects built and installed in order. Each entry is a path or
+      {path, cmake-args, test, build-dir}.
+    required: false
+  colcon-build-args:
+    description: colcon mode - YAML list of extra "colcon build" arguments.
+    required: false
+  colcon-packages-select:
+    description: colcon mode - YAML list of packages to build and test (all others are skipped).
+    required: false
+  colcon-packages-up-to:
+    description: colcon mode - YAML list of packages to build and test, together with their dependencies.
+    required: false
+  colcon-packages-ignore:
+    description: colcon mode - YAML list of packages to ignore for build and test.
+    required: false
+  colcon-install-subdir:
+    description: colcon mode - install base relative to $PREFIX (e.g. opt/my_ws). Default is the conda prefix itself.
+    required: false
+  run-tests:
+    description: Run ctest / colcon test inside the build. Default true.
+    required: false
+  ctest-args:
+    description: YAML list of extra ctest arguments.
+    required: false
+  pre-build-script:
+    description: bash snippet run at the start of build.sh.
+    required: false
+  pre-build-script-win:
+    description: cmd snippet run at the start of build.bat.
+    required: false
+  pre-test-script:
+    description: bash snippet run before tests.
+    required: false
+  pre-test-script-win:
+    description: cmd snippet run before tests.
+    required: false
+  build-env:
+    description: >-
+      YAML mapping of environment variables passed into the build script (rattler-build does not
+      pass the runner environment through).
+    required: false
+  build-script:
+    description: script mode - body of build.sh.
+    required: false
+  build-script-win:
+    description: script mode - body of build.bat.
+    required: false
+  compilers:
+    description: Space separated compiler() entries added to build requirements. Default "c cxx". Empty string disables.
+    required: false
+  stdlib:
+    description: Space separated stdlib() entries added when compilers are used. Default "c".
+    required: false
+  build-requirements:
+    description: YAML list of build requirements (rattler-build conditionals allowed). cmake/ninja/colcon are added automatically.
+    required: false
+  host-requirements:
+    description: YAML list of host requirements.
+    required: false
+  run-requirements:
+    description: YAML list of run requirements.
+    required: false
+  activate-script:
+    description: Contents of an activate.d script (.sh) installed with the package.
+    required: false
+  activate-script-win:
+    description: Contents of an activate.d script (.bat) installed with the package.
+    required: false
+  deactivate-script:
+    description: Contents of a deactivate.d script (.sh).
+    required: false
+  deactivate-script-win:
+    description: Contents of a deactivate.d script (.bat).
+    required: false
+  recipe-extra:
+    description: YAML mapping deep-merged into the generated recipe.yaml.
+    required: false
+  about-homepage:
+    description: about.homepage. Default is the repository URL.
+    required: false
+  about-summary:
+    description: about.summary.
+    required: false
+  conda-forge-yml:
+    description: YAML mapping merged into the generated conda-forge.yml.
+    required: false
+  variant-config:
+    description: Contents of recipe/variants.yaml.
+    required: false
+  variant:
+    description: >-
+      Space separated glob(s) selecting .ci_support configs (e.g. "*python3.12*").
+      Default is every config for the current platform.
+    required: false
+  migrations:
+    description: >-
+      Space separated names (globs allowed) of in-progress conda-forge migrations to apply,
+      e.g. "libboost190 vtk972" - the same files the conda-forge bot adds to .ci_support/migrations.
+    required: false
+  rattler-build-args:
+    description: Extra rattler-build build arguments. Default "--test skip".
+    required: false
+  setup-conda:
+    description: Install miniforge and the build tools. Set to false if an environment with them is already active.
+    required: false
+    default: "true"
+  tool-versions:
+    description: >-
+      Optional pins for the tools installed when setup-conda is true, one "name: version" per line
+      (conda-smithy, conda-forge-ci-setup, rattler-build, vcstool, pyyaml). Default: latest releases,
+      so conda-forge tooling changes are caught as early as in a real feedstock.
+    required: false
+  work-dir:
+    description: Where the feedstock is generated. Default <runner.temp>/conda-smithy-feedstock.
+    required: false
+
+outputs:
+  work-dir:
+    description: Generated feedstock directory (packages are in build_artifacts/).
+    value: ${{ steps.build.outputs.work-dir }}
+
+runs:
+  using: composite
+  steps:
+    - name: Set up miniforge
+      if: inputs.setup-conda == 'true'
+      uses: conda-incubator/setup-miniconda@v4
+      with:
+        miniforge-version: latest
+        # conda-forge-ci-setup's Windows script runs `conda activate base`, so the
+        # tools must live in base (as in real feedstocks).
+        activate-environment: ""
+        auto-activate: "true"
+        channels: conda-forge
+        channel-priority: strict
+        conda-remove-defaults: "true"
+
+    - name: Install conda-smithy and rattler-build
+      if: inputs.setup-conda == 'true'
+      shell: bash -el {0}
+      env:
+        INPUT_TOOL_VERSIONS: ${{ inputs.tool-versions }}
+      run: |
+        set -o pipefail
+        # tr: Windows python prints CRLF
+        specs=$(python "${GITHUB_ACTION_PATH}/tool_versions.py" "$INPUT_TOOL_VERSIONS" | tr -d '\r') || exit 1
+        echo "Installing: " $specs
+        conda install -n base -y --quiet -c conda-forge --override-channels $specs
+        conda list -n base '^(conda-smithy|conda-forge-ci-setup|rattler-build|vcstool|pyyaml|conda-forge-pinning)$'
+
+    - name: Build
+      id: build
+      shell: bash -el {0}
+      env:
+        INPUT_RECIPE: ${{ inputs.recipe }}
+        INPUT_NAME: ${{ inputs.name }}
+        INPUT_VERSION: ${{ inputs.version }}
+        INPUT_BUILD_NUMBER: ${{ inputs.build-number }}
+        INPUT_SOURCE_DIR: ${{ inputs.source-dir }}
+        INPUT_VCS_REPOS: ${{ inputs.vcs-repos }}
+        INPUT_VCS_IMPORT_DIR: ${{ inputs.vcs-import-dir }}
+        INPUT_BUILD_SYSTEM: ${{ inputs.build-system }}
+        INPUT_CMAKE_ARGS: ${{ inputs.cmake-args }}
+        INPUT_CMAKE_SOURCE_SUBDIR: ${{ inputs.cmake-source-subdir }}
+        INPUT_CMAKE_PROJECTS: ${{ inputs.cmake-projects }}
+        INPUT_COLCON_BUILD_ARGS: ${{ inputs.colcon-build-args }}
+        INPUT_COLCON_PACKAGES_SELECT: ${{ inputs.colcon-packages-select }}
+        INPUT_COLCON_PACKAGES_UP_TO: ${{ inputs.colcon-packages-up-to }}
+        INPUT_COLCON_PACKAGES_IGNORE: ${{ inputs.colcon-packages-ignore }}
+        INPUT_COLCON_INSTALL_SUBDIR: ${{ inputs.colcon-install-subdir }}
+        INPUT_RUN_TESTS: ${{ inputs.run-tests }}
+        INPUT_CTEST_ARGS: ${{ inputs.ctest-args }}
+        INPUT_PRE_BUILD_SCRIPT: ${{ inputs.pre-build-script }}
+        INPUT_PRE_BUILD_SCRIPT_WIN: ${{ inputs.pre-build-script-win }}
+        INPUT_PRE_TEST_SCRIPT: ${{ inputs.pre-test-script }}
+        INPUT_PRE_TEST_SCRIPT_WIN: ${{ inputs.pre-test-script-win }}
+        INPUT_BUILD_ENV: ${{ inputs.build-env }}
+        INPUT_BUILD_SCRIPT: ${{ inputs.build-script }}
+        INPUT_BUILD_SCRIPT_WIN: ${{ inputs.build-script-win }}
+        INPUT_COMPILERS: ${{ inputs.compilers }}
+        INPUT_STDLIB: ${{ inputs.stdlib }}
+        INPUT_BUILD_REQUIREMENTS: ${{ inputs.build-requirements }}
+        INPUT_HOST_REQUIREMENTS: ${{ inputs.host-requirements }}
+        INPUT_RUN_REQUIREMENTS: ${{ inputs.run-requirements }}
+        INPUT_ACTIVATE_SCRIPT: ${{ inputs.activate-script }}
+        INPUT_ACTIVATE_SCRIPT_WIN: ${{ inputs.activate-script-win }}
+        INPUT_DEACTIVATE_SCRIPT: ${{ inputs.deactivate-script }}
+        INPUT_DEACTIVATE_SCRIPT_WIN: ${{ inputs.deactivate-script-win }}
+        INPUT_RECIPE_EXTRA: ${{ inputs.recipe-extra }}
+        INPUT_ABOUT_HOMEPAGE: ${{ inputs.about-homepage }}
+        INPUT_ABOUT_SUMMARY: ${{ inputs.about-summary }}
+        INPUT_CONDA_FORGE_YML: ${{ inputs.conda-forge-yml }}
+        INPUT_VARIANT_CONFIG: ${{ inputs.variant-config }}
+        INPUT_VARIANT: ${{ inputs.variant }}
+        INPUT_MIGRATIONS: ${{ inputs.migrations }}
+        INPUT_RATTLER_BUILD_ARGS: ${{ inputs.rattler-build-args }}
+        INPUT_SETUP_CONDA: ${{ inputs.setup-conda }}
+        INPUT_TOOL_VERSIONS: ${{ inputs.tool-versions }}
+        INPUT_WORK_DIR: ${{ inputs.work-dir }}
+      run: python "${GITHUB_ACTION_PATH}/conda_smithy_action.py"

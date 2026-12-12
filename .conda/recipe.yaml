@@ -1,0 +1,23 @@
+# Native rattler-build recipe: no $[[ ]] escaping needed here.
+context:
+  version: "1.10"
+
+package:
+  name: smoke-recipe
+  version: ${{ version }}
+
+requirements:
+  host:
+    - zlib
+    - if: linux
+      then: libuuid
+  run:
+    - zlib
+
+tests:
+  - package_contents:
+      bin:
+        - ${{ 'smoke.exe' if win else 'smoke' }}
+
+about:
+  summary: Recipe-file smoke test

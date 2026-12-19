@@ -1,0 +1,201 @@
+# Hunt the intermittent Python crash where one node's Shutdown() races another node's Python callbacks
+# (Robot Raconteur PR 547 macOS run 50385666490, and ROS jazzy prerelease run 38134167335). See README.md.
+#
+# Builds the core and the Python module once per variant, then 20 runners loop for ~5.5 h each:
+#   variant release: -O3 -g, core dumps and gdb backtraces on a crash
+#   variant asan:    AddressSanitizer build, PYTHONMALLOC=malloc so Python objects are checked too
+#   mode suite:      the entire test/python pytest suite, as ctest runs it
+#   mode churn:      shutdown_stress.py, node shutdowns racing the ServiceTest.py broadcaster timers
+# If every runner finishes clean, the last job dispatches this workflow again, so it runs until something fails.
+# To stop it: cancel the run, or disable the workflow.
+name: rr-python-shutdown-stress
+
+on:
+  push:
+    branches:
+    - rr-python-shutdown-stress
+  workflow_dispatch:
+    inputs:
+      rr_repo:
+        description: Robot Raconteur repository
+        default: robotraconteur/robotraconteur
+      rr_ref:
+        description: Branch, tag or commit to test
+        default: master
+
+concurrency:
+  group: rr-python-shutdown-stress
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  actions: write
+
+env:
+  RR_REPO: ${{ inputs.rr_repo || 'robotraconteur/robotraconteur' }}
+  RR_REF: ${{ inputs.rr_ref || 'master' }}
+  DEBIAN_FRONTEND: noninteractive
+  APT_PKGS: >-
+    zlib1g-dev libssl-dev libusb-1.0-0-dev libdbus-1-dev libbluetooth-dev libboost-all-dev
+    python3-dev python3-numpy python3-setuptools python3-wheel python3-pytest gdb
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        variant: [release, asan]
+    runs-on: ubuntu-24.04
+    outputs:
+      rr_sha: ${{ steps.sha.outputs.rr_sha }}
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        repository: ${{ env.RR_REPO }}
+        ref: ${{ env.RR_REF }}
+        path: robotraconteur
+    - name: sha
+      id: sha
+      run: echo "rr_sha=$(git -C robotraconteur rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+    - name: apt
+      run: sudo apt-get update -qq && sudo apt-get install -qq cmake g++ make swig $APT_PKGS
+    - name: configure
+      run: |
+        if [ "${{ matrix.variant }}" = asan ]; then
+          FLAGS="-g -O1 -fsanitize=address -fno-omit-frame-pointer"
+          LINK="-fsanitize=address"
+        else
+          FLAGS="-g"
+          LINK=""
+        fi
+        cmake -G "Unix Makefiles" -DCMAKE_BUILD_TYPE=Release \
+          -DBUILD_GEN=OFF -DBUILD_TESTING=OFF -DBUILD_DOCUMENTATION=OFF \
+          -DBUILD_PYTHON3=ON -DBUILD_PYTHON3_WHEEL=OFF -DBUILD_PYTHON=OFF -DBUILD_JAVA=OFF -DBUILD_NET=OFF \
+          -DPYTHON3_EXECUTABLE=/usr/bin/python3 \
+          -DCMAKE_C_FLAGS="$FLAGS" -DCMAKE_CXX_FLAGS="$FLAGS" \
+          -DCMAKE_SHARED_LINKER_FLAGS="$LINK" -DCMAKE_MODULE_LINKER_FLAGS="$LINK" -DCMAKE_EXE_LINKER_FLAGS="$LINK" \
+          -S robotraconteur -B build
+    - name: build
+      run: cmake --build build -j 4
+    - name: pack
+      run: tar -C build/out -czf python3-${{ matrix.variant }}.tar.gz Python3
+    - uses: actions/upload-artifact@v7
+      with:
+        name: python3-${{ matrix.variant }}
+        path: python3-${{ matrix.variant }}.tar.gz
+        retention-days: 3
+
+  stress:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [release, asan]
+        mode: [suite, churn]
+        shard: [1, 2, 3, 4, 5]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        path: scratch
+    - uses: actions/checkout@v7
+      with:
+        repository: ${{ env.RR_REPO }}
+        ref: ${{ needs.build.outputs.rr_sha }}
+        path: robotraconteur
+    - uses: actions/download-artifact@v8
+      with:
+        name: python3-${{ matrix.variant }}
+    - name: apt
+      run: sudo apt-get update -qq && sudo apt-get install -qq $APT_PKGS
+    - name: unpack
+      run: |
+        mkdir -p out && tar -C out -xzf python3-${{ matrix.variant }}.tar.gz
+        echo "RR_SHA=${{ needs.build.outputs.rr_sha }}"
+    - name: enable core dumps
+      if: matrix.variant == 'release'
+      run: |
+        mkdir -p /tmp/cores && chmod 777 /tmp/cores
+        sudo sysctl -w kernel.core_pattern=/tmp/cores/core.%e.%p.%t
+    - name: loop until failure
+      env:
+        VARIANT: ${{ matrix.variant }}
+        MODE: ${{ matrix.mode }}
+      run: |
+        ulimit -c unlimited
+        ulimit -n 65536 || true
+        export PYTHONPATH="$GITHUB_WORKSPACE/out/Python3:$GITHUB_WORKSPACE/robotraconteur/test/python"
+        export ROBOTRACONTEUR_ROBDEF_PATH="$GITHUB_WORKSPACE/robotraconteur/test/robdef"
+        PRELOAD=""
+        if [ "$VARIANT" = asan ]; then
+          PRELOAD="LD_PRELOAD=$(gcc -print-file-name=libasan.so)"
+          export ASAN_OPTIONS=detect_leaks=0:halt_on_error=1:symbolize=1:exitcode=99
+          export PYTHONMALLOC=malloc
+        fi
+        if [ "$MODE" = suite ]; then
+          CMD="python3 -X faulthandler -m pytest -p no:cacheprovider -q $GITHUB_WORKSPACE/robotraconteur/test/python"
+          LIMIT=1500
+        else
+          CMD="python3 -X faulthandler $GITHUB_WORKSPACE/scratch/shutdown_stress.py 600 4"
+          LIMIT=1200
+        fi
+        cd "$GITHUB_WORKSPACE/robotraconteur/test/python"
+        start=$SECONDS
+        i=0
+        test_failures=0
+        # ~5.4 h of iterations; a hung process gets SIGABRT so faulthandler dumps every thread
+        while [ $((SECONDS - start)) -lt 19500 ]; do
+          i=$((i + 1))
+          set +e
+          timeout --signal=ABRT --kill-after=30 $LIMIT env $PRELOAD $CMD > /tmp/iter.log 2>&1
+          rc=$?
+          set -e
+          # pytest exits 1 for ordinary test failures (known flakes): log them and keep going. Crashes (128+signal),
+          # timeouts (124/137), ASan reports (99) and anything else stop the loop
+          if [ "$MODE" = suite ] && [ $rc -eq 1 ] && grep -q "short test summary info" /tmp/iter.log; then
+            test_failures=$((test_failures + 1))
+            { echo "===== iteration $i"; sed -n '/short test summary info/,$p' /tmp/iter.log; } >> /tmp/test-failures.log
+            echo "iteration $i ($((SECONDS - start)) s): test failure, not a crash: $(tail -n 1 /tmp/iter.log)"
+            continue
+          fi
+          if [ $rc -ne 0 ]; then
+            cp /tmp/iter.log /tmp/failure.log
+            grep -vE '^Thread 0x|^  <no Python frame>|^$' /tmp/failure.log | tail -n 300
+            echo "::error::$VARIANT $MODE shard ${{ matrix.shard }} failed on iteration $i with exit code $rc after $((SECONDS - start)) s"
+            exit 1
+          fi
+          echo "iteration $i ($((SECONDS - start)) s): $(tail -n 1 /tmp/iter.log)"
+        done
+        echo "No crash in $i iterations ($test_failures with ordinary test failures)"
+    - name: backtraces
+      if: failure() && matrix.variant == 'release'
+      run: |
+        ls -la /tmp/cores || true
+        for c in /tmp/cores/core.*; do
+          [ -f "$c" ] || continue
+          echo "===== $c"
+          gdb -batch -ex "info threads" -ex "thread apply all bt 40" /usr/bin/python3 "$c" 2>&1 \
+            | grep -vE '^\[New LWP|^warning:' | tee -a /tmp/backtraces.txt | head -n 600
+        done
+    - uses: actions/upload-artifact@v7
+      if: always()
+      with:
+        name: logs-${{ matrix.variant }}-${{ matrix.mode }}-${{ matrix.shard }}
+        path: |
+          /tmp/failure.log
+          /tmp/backtraces.txt
+          /tmp/test-failures.log
+        if-no-files-found: ignore
+        retention-days: 14
+
+  relaunch:
+    needs: stress
+    if: ${{ !cancelled() && needs.stress.result == 'success' }}
+    runs-on: ubuntu-24.04
+    steps:
+    - name: dispatch the next round
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: >
+        gh workflow run stress.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME"
+        -f rr_repo="$RR_REPO" -f rr_ref="$RR_REF"

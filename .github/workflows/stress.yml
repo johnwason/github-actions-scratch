@@ -128,7 +128,9 @@ jobs:
         export ROBOTRACONTEUR_ROBDEF_PATH="$GITHUB_WORKSPACE/robotraconteur/test/robdef"
         PRELOAD=""
         if [ "$VARIANT" = asan ]; then
-          PRELOAD="LD_PRELOAD=$(gcc -print-file-name=libasan.so)"
+          # python3 does not link libstdc++, so ASan cannot resolve the real __cxa_throw at startup unless
+          # libstdc++ is preloaded with it
+          PRELOAD="LD_PRELOAD=$(gcc -print-file-name=libasan.so):$(gcc -print-file-name=libstdc++.so)"
           export ASAN_OPTIONS=detect_leaks=0:halt_on_error=1:symbolize=1:exitcode=99
           export PYTHONMALLOC=malloc
         fi

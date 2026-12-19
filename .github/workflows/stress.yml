@@ -3,7 +3,7 @@
 #
 # Builds the core and the Python module once per variant, then 20 runners loop for ~5.5 h each:
 #   variant release: -O3 -g, core dumps and gdb backtraces on a crash
-#   variant asan:    AddressSanitizer build, PYTHONMALLOC=malloc so Python objects are checked too
+#   variant asan:    AddressSanitizer build, PYTHONMALLOC=malloc_debug so Python objects are checked too
 #   mode suite:      the entire test/python pytest suite, as ctest runs it
 #   mode churn:      shutdown_stress.py, node shutdowns racing the ServiceTest.py broadcaster timers
 # When a round ends (crashes included), the last job dispatches this workflow again, so it keeps running; a release
@@ -92,8 +92,9 @@ jobs:
       fail-fast: false
       matrix:
         variant: [release, asan]
-        mode: [suite, churn]
-        shard: [1, 2, 3, 4, 5]
+        # churn only: round 1 caught the crash twice on release churn (~18 shard-hours) and never on suite (~37)
+        mode: [churn]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     steps:
@@ -134,7 +135,9 @@ jobs:
           # libstdc++ is preloaded with it
           PRELOAD="LD_PRELOAD=$(gcc -print-file-name=libasan.so):$(gcc -print-file-name=libstdc++.so)"
           export ASAN_OPTIONS=detect_leaks=0:halt_on_error=1:symbolize=1:exitcode=99
-          export PYTHONMALLOC=malloc
+          # system malloc (so ASan sees Python objects) plus CPython's debug hooks, which abort on any Python
+          # allocation or free made without the GIL and poison freed memory
+          export PYTHONMALLOC=malloc_debug
         fi
         if [ "$MODE" = suite ]; then
           CMD="python3 -X faulthandler -m pytest -p no:cacheprovider -q $GITHUB_WORKSPACE/robotraconteur/test/python"

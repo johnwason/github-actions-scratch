@@ -6,7 +6,8 @@
 #   variant asan:    AddressSanitizer build, PYTHONMALLOC=malloc so Python objects are checked too
 #   mode suite:      the entire test/python pytest suite, as ctest runs it
 #   mode churn:      shutdown_stress.py, node shutdowns racing the ServiceTest.py broadcaster timers
-# If every runner finishes clean, the last job dispatches this workflow again, so it runs until something fails.
+# When a round ends (crashes included), the last job dispatches this workflow again, so it keeps running; a release
+# crash uploads its compressed core and the libraries it needs. A push queues behind the running round.
 # To stop it: cancel the run, or disable the workflow.
 name: rr-python-shutdown-stress
 
@@ -25,7 +26,7 @@ on:
 
 concurrency:
   group: rr-python-shutdown-stress
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -82,7 +83,8 @@ jobs:
       with:
         name: python3-${{ matrix.variant }}
         path: python3-${{ matrix.variant }}.tar.gz
-        retention-days: 3
+        # kept as long as the logs, so an uploaded core can be opened against the same build
+        retention-days: 14
 
   stress:
     needs: build
@@ -162,7 +164,7 @@ jobs:
           fi
           if [ $rc -ne 0 ]; then
             cp /tmp/iter.log /tmp/failure.log
-            grep -vE '^Thread 0x|^  <no Python frame>|^$' /tmp/failure.log | tail -n 300
+            tail -n 400 /tmp/failure.log
             echo "::error::$VARIANT $MODE shard ${{ matrix.shard }} failed on iteration $i with exit code $rc after $((SECONDS - start)) s"
             exit 1
           fi
@@ -178,6 +180,20 @@ jobs:
           echo "===== $c"
           gdb -batch -ex "info threads" -ex "thread apply all bt 40" /usr/bin/python3 "$c" 2>&1 \
             | grep -vE '^\[New LWP|^warning:' | tee -a /tmp/backtraces.txt | head -n 600
+          # The known crash: a pool thread calls SwigDirector_AsyncVoidNoErrReturnDirector::handler on a director
+          # whose Python self is garbage. Dump the director and the object it points to.
+          gdb -batch -ex "frame function SwigDirector_AsyncVoidNoErrReturnDirector::handler" \
+            -ex "p *this" -ex "p this->swig_self" -ex "x/8gx this->swig_self" \
+            -ex "p *(PyObject*)this->swig_self" -ex "p *((PyObject*)this->swig_self)->ob_type" \
+            /usr/bin/python3 "$c" 2>&1 | grep -vE '^\[New LWP|^warning:' > /tmp/director.txt || true
+          cat /tmp/director.txt
+          # Core plus every shared library it loaded, so it opens in gdb off the runner
+          gdb -batch -ex "info sharedlibrary" /usr/bin/python3 "$c" 2>/dev/null \
+            | grep -oE '/[^ ]+\.so[^ ]*' | sort -u > /tmp/libs.txt
+          mkdir -p /tmp/core-bundle
+          zstd -q -T0 -3 "$c" -o "/tmp/core-bundle/$(basename "$c").zst"
+          tar -chzf /tmp/core-bundle/libs.tar.gz /usr/bin/python3 $(cat /tmp/libs.txt) 2>/dev/null || true
+          ls -la /tmp/core-bundle
         done
     - uses: actions/upload-artifact@v7
       if: always()
@@ -186,13 +202,23 @@ jobs:
         path: |
           /tmp/failure.log
           /tmp/backtraces.txt
+          /tmp/director.txt
           /tmp/test-failures.log
         if-no-files-found: ignore
         retention-days: 14
+    - uses: actions/upload-artifact@v7
+      if: failure() && matrix.variant == 'release'
+      with:
+        name: core-${{ matrix.variant }}-${{ matrix.mode }}-${{ matrix.shard }}-${{ github.run_id }}
+        path: /tmp/core-bundle
+        if-no-files-found: ignore
+        compression-level: 0
+        retention-days: 14
 
   relaunch:
-    needs: stress
-    if: ${{ !cancelled() && needs.stress.result == 'success' }}
+    needs: [build, stress]
+    # Keep going after a crash too (its evidence is uploaded); stop on cancel, or if the build itself failed
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-24.04
     steps:
     - name: dispatch the next round

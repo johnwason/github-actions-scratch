@@ -8,7 +8,8 @@
 #   mode churn:      shutdown_stress.py, node shutdowns racing the ServiceTest.py broadcaster timers
 # When a round ends (crashes included), the last job dispatches this workflow again, so it keeps running; a release
 # crash uploads its compressed core and the libraries it needs. A push queues behind the running round.
-# Now testing the fix on johnwason/robotraconteur branch python-director-object-heap (PythonObjectHeap instead of __disown__).
+# Now testing johnwason/robotraconteur branch director-heap-and-subscription-race: the PythonObjectHeap director fix
+# plus the subscription connection retry timer race fix.
 # The inputs were renamed from rr_repo/rr_ref, so the master rounds' relaunch (which passes rr_ref=master) is
 # rejected and the master hunt ends after its current round.
 # To stop it: cancel the run, or disable the workflow.
@@ -25,7 +26,7 @@ on:
         default: johnwason/robotraconteur
       ref:
         description: Branch, tag or commit to test
-        default: python-director-object-heap
+        default: director-heap-and-subscription-race
 
 concurrency:
   group: rr-python-shutdown-stress-object-heap
@@ -37,7 +38,7 @@ permissions:
 
 env:
   RR_REPO: ${{ inputs.repo || 'johnwason/robotraconteur' }}
-  RR_REF: ${{ inputs.ref || 'python-director-object-heap' }}
+  RR_REF: ${{ inputs.ref || 'director-heap-and-subscription-race' }}
   DEBIAN_FRONTEND: noninteractive
   APT_PKGS: >-
     zlib1g-dev libssl-dev libusb-1.0-0-dev libdbus-1-dev libbluetooth-dev libboost-all-dev

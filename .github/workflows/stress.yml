@@ -8,7 +8,7 @@
 #   mode churn:      shutdown_stress.py, node shutdowns racing the ServiceTest.py broadcaster timers
 # When a round ends (crashes included), the last job dispatches this workflow again, so it keeps running; a release
 # crash uploads its compressed core and the libraries it needs. A push queues behind the running round.
-# Now testing the fix on robotraconteur branch python-director-object-heap (PythonObjectHeap instead of __disown__).
+# Now testing the fix on johnwason/robotraconteur branch python-director-object-heap (PythonObjectHeap instead of __disown__).
 # The inputs were renamed from rr_repo/rr_ref, so the master rounds' relaunch (which passes rr_ref=master) is
 # rejected and the master hunt ends after its current round.
 # To stop it: cancel the run, or disable the workflow.
@@ -22,7 +22,7 @@ on:
     inputs:
       repo:
         description: Robot Raconteur repository
-        default: robotraconteur/robotraconteur
+        default: johnwason/robotraconteur
       ref:
         description: Branch, tag or commit to test
         default: python-director-object-heap
@@ -36,7 +36,7 @@ permissions:
   actions: write
 
 env:
-  RR_REPO: ${{ inputs.repo || 'robotraconteur/robotraconteur' }}
+  RR_REPO: ${{ inputs.repo || 'johnwason/robotraconteur' }}
   RR_REF: ${{ inputs.ref || 'python-director-object-heap' }}
   DEBIAN_FRONTEND: noninteractive
   APT_PKGS: >-

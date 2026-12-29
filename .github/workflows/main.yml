@@ -1,0 +1,19 @@
+# Throwaway: can the arm64 runners run armhf natively?
+name: java crash hunt
+on:
+  push:
+    branches: [rr_bughunt_java_crash]
+permissions:
+  contents: read
+jobs:
+  probe:
+    strategy:
+      matrix:
+        os: [ubuntu-24.04-arm, ubuntu-22.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+    - run: |
+        nproc; free -g | sed -n 2p; lscpu | grep -E "Model name|op-mode|Vendor"; df -h / | tail -1
+        ls /proc/sys/fs/binfmt_misc; cat /proc/sys/kernel/core_pattern
+        docker run --rm --platform linux/arm/v7 debian:sid sh -c 'uname -m; dpkg --print-architecture; cat /etc/debian_version'

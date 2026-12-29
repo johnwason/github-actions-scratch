@@ -3,6 +3,7 @@
 # Usage: mono_hang_loop.sh <workers> <seconds> <outdir> <command...>
 workers=$1; seconds=$2; out=$(mkdir -p "$3" && realpath "$3"); shift 3
 max_dumps=${MAX_DUMPS:-3}
+stop_after=${STOP_AFTER:-$max_dumps} # hangs; more than max_dumps to keep counting without a dump
 work=$(mktemp -d); mkdir -p "$work/hung"
 
 dump() { # <pid> <name>
@@ -27,7 +28,7 @@ dump() { # <pid> <name>
 
 worker() {
     local i=0 name pid start done_at now rc
-    while [ $SECONDS -lt "$seconds" ] && [ "$(ls "$work/hung" | wc -l)" -lt "$max_dumps" ]; do
+    while [ $SECONDS -lt "$seconds" ] && [ "$(ls "$work/hung" | wc -l)" -lt "$stop_after" ]; do
         i=$((i + 1)); name="w$1_$i"
         "${@:2}" > "$work/$name.log" 2>&1 &
         pid=$!; start=$SECONDS; done_at=

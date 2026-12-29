@@ -1,5 +1,6 @@
 # Throwaway: find out why test_net_loopback2_rel hangs at process exit on Debian testing arm64.
-# Source tree: johnwason/robotraconteur 9d679b47 (hung in 2 of 2 CI runs)
+# Source tree: johnwason/robotraconteur 9d679b47 (hung in 2 of 2 CI runs). Compares the test program as it was
+# ("original") with one that runs the pending finalizers before Main returns ("drained", .github/drain.patch)
 name: mono exit hang
 on:
   push:
@@ -38,8 +39,14 @@ jobs:
       run: cmake --build build2 --target RobotRaconteurNETTest -- -j 4
     - name: pack
       run: |
-        ls -la build2/out/NET build2/out/NET/Native build2/test/out/NET
-        tar czf nettest.tar.gz build2/out/NET build2/test/out/NET
+        cp -r build2/test/out/NET original
+        git -C robotraconteur -c safe.directory='*' apply .github/drain.patch
+        cmake --build build2 --target RobotRaconteurNETTest -- -j 4
+        cp -r build2/test/out/NET drained
+        sha256sum original/*.exe drained/*.exe
+        ! cmp -s original/RobotRaconteurNETTest.exe drained/RobotRaconteurNETTest.exe
+        grep -c 'TIMEOUT "300"' build2/test/net/CTestTestfile.cmake
+        tar czf nettest.tar.gz build2/out/NET original drained
     - uses: actions/upload-artifact@v7
       with:
         name: nettest
@@ -56,7 +63,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        workers: [1, 4, 16]
+        variant: [original, drained]
+        workers: [1, 4, 8]
     env:
       DEBIAN_FRONTEND: noninteractive
       DEBUGINFOD_URLS: https://debuginfod.debian.net
@@ -75,33 +83,23 @@ jobs:
           ca-certificates procps
         tar xzf nettest.tar.gz
         dpkg-query -W mono-runtime libmonosgen-2.0-1 libc6 gdb
-    - name: threads at a normal exit
-      if: matrix.workers == 1
-      continue-on-error: true
-      run: |
-        export LD_LIBRARY_PATH=$PWD/build2/out/NET/Native
-        timeout 900 gdb -batch -iex "set debuginfod enabled on" -ex "set pagination off" \
-          -ex "set breakpoint pending on" -ex "handle SIGXCPU SIGPWR SIGSEGV SIG33 SIG34 SIG35 SIG36 SIG37 nostop noprint pass" \
-          -ex "break mono_jit_cleanup" -ex "break exit" \
-          -ex run -ex "thread apply all bt" -ex continue -ex "thread apply all bt" -ex continue \
-          --args mono build2/test/out/NET/RobotRaconteurNETTest.exe loopback2 > exit_threads.txt 2>&1 || true
-        tail -200 exit_threads.txt
     - name: loop
       run: |
         export LD_LIBRARY_PATH=$PWD/build2/out/NET/Native
-        robotraconteur/.github/mono_hang_loop.sh ${{ matrix.workers }} 480 dumps \
-          mono build2/test/out/NET/RobotRaconteurNETTest.exe loopback2
-        cat dumps/summary.txt >> "$GITHUB_STEP_SUMMARY"
+        # Dump only an unexpected hang of the drained version; count all of them
+        export STOP_AFTER=100000 MAX_DUMPS=${{ matrix.variant == 'drained' && 3 || 0 }}
+        robotraconteur/.github/mono_hang_loop.sh ${{ matrix.workers }} 600 dumps \
+          mono ${{ matrix.variant }}/RobotRaconteurNETTest.exe loopback2
+        { echo "${{ matrix.variant }}"; cat dumps/summary.txt; } >> "$GITHUB_STEP_SUMMARY"
     - name: show dumps
       if: always()
       run: |
-        mv exit_threads.txt dumps/ 2>/dev/null || true
         for f in dumps/*/tasks.txt dumps/*/bt1.txt dumps/*/output.txt; do
           [ -f "$f" ] && { echo "=== $f"; tail -c 60000 "$f"; } || true
         done
     - uses: actions/upload-artifact@v7
       if: always()
       with:
-        name: dumps-${{ matrix.workers }}
+        name: dumps2-${{ matrix.variant }}-${{ matrix.workers }}
         path: dumps
         retention-days: 14

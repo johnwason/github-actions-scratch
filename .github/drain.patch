@@ -1,0 +1,42 @@
+diff --git a/test/net/CMakeLists.txt b/test/net/CMakeLists.txt
+index 594867f6..f51682a1 100644
+--- a/test/net/CMakeLists.txt
++++ b/test/net/CMakeLists.txt
+@@ -135,3 +135,10 @@ rrconfiguretest(test_net_custom_authenticator "${RR_NET_TEST_CMD}" "test_prog" A
+ 
+ rrconfiguretest(test_net_nodesetup_preregistered "${RR_NET_TEST_CMD}" "test_prog" ARGS
+                 "${RR_NET_TEST_CMD_ARGS} nodesetup_preregistered")
++
++# These tests take seconds. Stop one that hangs well before the default ctest timeout of 25 minutes, but leave room for
++# slow workers. The TESTS property needs CMake 3.12; older versions keep the default
++get_property(RR_NET_TESTS DIRECTORY PROPERTY TESTS)
++if(RR_NET_TESTS)
++    set_tests_properties(${RR_NET_TESTS} PROPERTIES TIMEOUT 300)
++endif()
+diff --git a/test/net/RobotRaconteurNETTest/Program.cs b/test/net/RobotRaconteurNETTest/Program.cs
+index 56a6698f..2ebf7cd2 100644
+--- a/test/net/RobotRaconteurNETTest/Program.cs
++++ b/test/net/RobotRaconteurNETTest/Program.cs
+@@ -54,6 +54,22 @@ class TestCustomAuthenticator : IUserAuthenticator
+ class Program
+ {
+     static void Main(string[] args)
++    {
++        RunCommand(args);
++
++        // Release the native objects that are still waiting for finalization. Mono can deadlock at exit if the
++        // finalizer thread is suspended for the final garbage collection while it is inside free(): the collector
++        // then waits in malloc() for the lock that the suspended thread holds
++        for (int i = 0; i < 2; i++)
++        {
++            GC.Collect();
++            GC.WaitForPendingFinalizers();
++        }
++    }
++
++    // Not inlined, so that its local variables are not kept alive during the collection in Main
++    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
++    static void RunCommand(string[] args)
+     {
+ 
+         string exepath = System.IO.Path.GetDirectoryName(System.Reflection.Assembly.GetExecutingAssembly().Location);

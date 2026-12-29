@@ -6,47 +6,11 @@ on:
     branches: [rr_bughunt_java_crash]
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: java-crash
 jobs:
-  build:
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 90
-    strategy:
-      matrix:
-        include:
-        - {variant: master, sha: 9b08cd4ebfcb2600ffc3168a609baaaf47f01976}
-        - {variant: before, sha: 8b84e2abddf400d59f8578646fad7be9d54bffd7}
-    steps:
-    - uses: actions/checkout@v7
-    - uses: actions/checkout@v7
-      with:
-        repository: robotraconteur/robotraconteur
-        ref: ${{ matrix.sha }}
-        path: src
-    - name: image
-      run: docker build -q --platform linux/arm/v7 -t rr-java .github
-    - name: build
-      run: |
-        mkdir build
-        docker run --rm --platform linux/arm/v7 --network=none -v $PWD/src:/src:ro -v $PWD/build:/build -v $PWD/.github/build.sh:/b.sh:ro rr-java /b.sh
-        docker run --rm --platform linux/arm/v7 rr-java bash -c 'dpkg --print-architecture; java -version' 2>&1
-    - name: one run
-      run: .github/loop.sh 1 1 && grep -q ok out/results.tsv || { cat out/*.log; exit 1; }
-    - name: pack
-      run: |
-        docker save rr-java | zstd -T0 -3 -o image.tar.zst -q
-        sudo tar --exclude='*.o' -cf - build | zstd -T0 -3 -o build.tar.zst -q
-        ls -la *.zst
-    - uses: actions/upload-artifact@v7
-      with:
-        name: ${{ matrix.variant }}
-        path: "*.zst"
-        compression-level: 0
-        retention-days: 7
-
   loop:
-    needs: build
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     strategy:
@@ -54,13 +18,22 @@ jobs:
       max-parallel: 20
       matrix:
         variant: [master, before]
-        copies: [1, 2, 3, 4, 6]
+        copies: [6, 12]
+        mode: ['1', '240']
         shard: [1, 2]
+        include:
+        - {variant: master, copies: 5, mode: full, shard: 1}
+        - {variant: master, copies: 5, mode: full, shard: 2}
+        - {variant: before, copies: 5, mode: full, shard: 1}
+        - {variant: before, copies: 5, mode: full, shard: 2}
     steps:
     - uses: actions/checkout@v7
     - uses: actions/download-artifact@v7
       with:
         name: ${{ matrix.variant }}
+        # Builds of the first run: master 9b08cd4e, before 8b84e2ab
+        run-id: 52453789436
+        github-token: ${{ github.token }}
     - name: unpack
       run: |
         zstd -dc image.tar.zst | docker load -q
@@ -68,12 +41,12 @@ jobs:
         rm *.zst
     - name: loop
       run: |
-        .github/loop.sh ${{ matrix.copies }} 2400
+        .github/loop.sh ${{ matrix.copies }} 2400 ${{ matrix.mode }}
         { echo "${{ matrix.variant }}"; cat out/summary.txt; } >> "$GITHUB_STEP_SUMMARY"
         for f in out/abort_*/gdb.*.txt; do [ -f "$f" ] && { echo "=== $f"; head -c 40000 "$f"; }; done; true
     - uses: actions/upload-artifact@v7
       if: always()
       with:
-        name: out-${{ matrix.variant }}-${{ matrix.copies }}-${{ matrix.shard }}
+        name: out-${{ matrix.variant }}-${{ matrix.copies }}-${{ matrix.mode }}-${{ matrix.shard }}
         path: out
         retention-days: 14

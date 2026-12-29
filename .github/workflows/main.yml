@@ -1,19 +1,79 @@
-# Throwaway: can the arm64 runners run armhf natively?
+# Throwaway: reproduce an abort in the Java loopback test on Debian sid armhf
+# (boost::mutex destroyed while locked). "before" is the commit that crashed, "master" is current master
 name: java crash hunt
 on:
   push:
     branches: [rr_bughunt_java_crash]
 permissions:
   contents: read
+concurrency:
+  group: java-crash
 jobs:
-  probe:
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
     strategy:
       matrix:
-        os: [ubuntu-24.04-arm, ubuntu-22.04-arm]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+        include:
+        - {variant: master, sha: 9b08cd4ebfcb2600ffc3168a609baaaf47f01976}
+        - {variant: before, sha: 8b84e2abddf400d59f8578646fad7be9d54bffd7}
     steps:
-    - run: |
-        nproc; free -g | sed -n 2p; lscpu | grep -E "Model name|op-mode|Vendor"; df -h / | tail -1
-        ls /proc/sys/fs/binfmt_misc; cat /proc/sys/kernel/core_pattern
-        docker run --rm --platform linux/arm/v7 debian:sid sh -c 'uname -m; dpkg --print-architecture; cat /etc/debian_version'
+    - uses: actions/checkout@v7
+    - uses: actions/checkout@v7
+      with:
+        repository: robotraconteur/robotraconteur
+        ref: ${{ matrix.sha }}
+        path: src
+    - name: image
+      run: docker build -q --platform linux/arm/v7 -t rr-java .github
+    - name: build
+      run: |
+        mkdir build
+        docker run --rm --platform linux/arm/v7 --network=none -v $PWD/src:/src:ro -v $PWD/build:/build -v $PWD/.github/build.sh:/b.sh:ro rr-java /b.sh
+        docker run --rm --platform linux/arm/v7 rr-java bash -c 'dpkg --print-architecture; java -version' 2>&1
+    - name: one run
+      run: .github/loop.sh 1 1 && grep -q ok out/results.tsv || { cat out/*.log; exit 1; }
+    - name: pack
+      run: |
+        docker save rr-java | zstd -T0 -3 -o image.tar.zst -q
+        sudo tar --exclude='*.o' -cf - build | zstd -T0 -3 -o build.tar.zst -q
+        ls -la *.zst
+    - uses: actions/upload-artifact@v7
+      with:
+        name: ${{ matrix.variant }}
+        path: "*.zst"
+        compression-level: 0
+        retention-days: 7
+
+  loop:
+    needs: build
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        variant: [master, before]
+        copies: [1, 2, 3, 4, 6]
+        shard: [1, 2]
+    steps:
+    - uses: actions/checkout@v7
+    - uses: actions/download-artifact@v7
+      with:
+        name: ${{ matrix.variant }}
+    - name: unpack
+      run: |
+        zstd -dc image.tar.zst | docker load -q
+        zstd -dc build.tar.zst | sudo tar -xf -
+        rm *.zst
+    - name: loop
+      run: |
+        .github/loop.sh ${{ matrix.copies }} 2400
+        { echo "${{ matrix.variant }}"; cat out/summary.txt; } >> "$GITHUB_STEP_SUMMARY"
+        for f in out/abort_*/gdb.*.txt; do [ -f "$f" ] && { echo "=== $f"; head -c 40000 "$f"; }; done; true
+    - uses: actions/upload-artifact@v7
+      if: always()
+      with:
+        name: out-${{ matrix.variant }}-${{ matrix.copies }}-${{ matrix.shard }}
+        path: out
+        retention-days: 14
